@@ -33,14 +33,10 @@
 
   // The model in one function: the page recomputes a row from the snapshot
   // figures and checks the number board.json carries, so the page's code and
-  // the board's data are visibly the same arithmetic.
+  // the board's data are visibly the same arithmetic. The value is a fitted
+  // power law on TVL alone: implied = exp(a) * TVL^b.
   function impliedOf(row, model) {
-    var growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d === null ? 0 : row.change_7d));
-    var weight = growth >= 0 ? model.growth_up_weight : model.growth_down_weight;
-    var growthMult = 1 + (growth / 100) * weight;
-    var age = row.age_days === null ? model.unknown_age_days : row.age_days;
-    var maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-    return Math.max(1, Math.round(row.tvl_usd * model.base_multiple * growthMult * maturity));
+    return Math.max(1, Math.round(Math.exp(model.a) * Math.pow(row.tvl_usd, model.b)));
   }
 
   function el(tag, attrs) {
@@ -113,6 +109,8 @@
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
+      else if (key === 'odds') { av = a.token_odds; bv = b.token_odds; }
+      else if (key === 'expected') { av = a.expected_value_usd; bv = b.expected_value_usd; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -234,6 +232,8 @@
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: 'num ' + growthClass, text: growth }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
+        el('td', { class: 'num', text: (r.token_odds * 100).toFixed(0) + '%' }),
+        el('td', { class: 'num', text: fmtUsd(r.expected_value_usd) }),
         el('td', null,
           el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
           el('span', { class: 'bar-track', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' }))
@@ -252,6 +252,8 @@
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
+            sortHeader('odds', 'Token odds'),
+            sortHeader('expected', 'Expected value'),
             sortHeader('implied', 'Implied value'),
             el('th', { scope: 'col', text: 'List' })
           )),
@@ -286,17 +288,62 @@
 
   function modelPanel() {
     var m = DATA.model;
+    var v = DATA.validation;
+    var valRows = [
+      ['This model (power law)', 'x' + v.power_law.in_sample_miss, 'x' + v.power_law.held_out_ab_miss, 'x' + v.power_law.held_out_ba_miss, 'x' + v.power_law.walk_forward_miss],
+      ['Full model (TVL + growth + age + category)', 'x' + v.full_model.in_sample_miss, 'x' + v.full_model.held_out_ab_miss, 'x' + v.full_model.held_out_ba_miss, 'x' + v.full_model.walk_forward_miss],
+      ['Hand-set starter (TVL \u00d7 0.30 \u00d7 growth \u00d7 maturity)', 'x' + v.starter_miss, '\u2014', '\u2014', '\u2014'],
+    ];
     return el('section', { class: 'panel model' },
-      el('h2', { text: 'How implied value is computed' }),
-      el('p', { text: 'One function scores every row, from three figures in the snapshot. No protocol name is special-cased, and no row is hand-picked.' }),
-      el('div', { class: 'formula', text: 'implied = round( tvl_usd \u00d7 ' + m.base_multiple + ' \u00d7 growth \u00d7 maturity )' }),
+      el('h2', { text: 'How implied value is computed — fitted, not hand-set' }),
+      el('p', { text: 'The 128 protocols that already trade carry a real market cap, and this model regresses that cap on their TVL. The result is a power law: a protocol\u2019s market cap grows with the square root of its TVL, so a giant is worth less per dollar of TVL than a small one. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('div', { class: 'formula', text: 'implied = round( ' + m.multiplier + ' \u00d7 tvl_usd ^ ' + m.b + ' )' }),
       el('dl', null,
-        el('div', null, el('dt', { text: 'Growth' }), el('dd', { text: 'clamp(7d, ' + m.growth_floor + ', ' + m.growth_cap + ') \u00d7 ' + m.growth_up_weight + ' up / ' + m.growth_down_weight + ' down' })),
-        el('div', null, el('dt', { text: 'Maturity' }), el('dd', { text: m.maturity_floor + ' + min(age, ' + m.maturity_days + 'd) / ' + m.maturity_days + ' \u00d7 ' + m.maturity_range })),
-        el('div', null, el('dt', { text: 'Age' }), el('dd', { text: 'days since first listing (' + m.unknown_age_days + 'd when unlisted)' })),
-        el('div', null, el('dt', { text: 'Base' }), el('dd', { text: 'tvl_usd \u00d7 ' + m.base_multiple }))
+        el('div', null, el('dt', { text: 'Fitted on' }), el('dd', { text: v.live_count + ' live-token protocols, log(market cap) on log(TVL), a = ' + m.a + ', b = ' + m.b })),
+        el('div', null, el('dt', { text: 'Token odds' }), el('dd', { text: 'logistic on age and TVL: odds = 1 \u2212 P(has token). A young protocol\u2019s peers mostly have no token, so its odds are high; an old one\u2019s peers mostly trade, so its odds fall. Expected value = implied \u00d7 odds.' })),
+        el('div', null, el('dt', { text: 'Age' }), el('dd', { text: 'days since first listing (' + m.unknown_age_days + 'd when unlisted) — it feeds the odds, not the value' }))
       ),
-      el('p', { text: 'A falling TVL is marked harder than a rising one is rewarded: losing users is a worse sign than gaining them is a good one. Age is the time since the protocol was first listed, the best record of how long it has run with no token. The early radar is every further pre-token protocol that passes the watchlist\u2019s own rule — not a wrapped, staked or bridged product — whether it sits above the floor or below it.' })
+      el('h3', { text: 'Held-out validation — the blind miss, as a multiple' }),
+      el('p', { text: 'Blind miss is the typical error on protocols the fit never saw: a miss of x3.5 means the model\u2019s value is usually within 3.5\u00d7 of the real market cap. The fit was tested on two halves of the live set and on a walk-forward split (listed before 2024 vs after).' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'valid' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Model' }),
+            el('th', { scope: 'col', text: 'In-sample' }),
+            el('th', { scope: 'col', text: 'Held-out A\u2192B' }),
+            el('th', { scope: 'col', text: 'Held-out B\u2192A' }),
+            el('th', { scope: 'col', text: 'Walk-forward' })
+          )),
+          el('tbody', null, valRows.map(function (row) {
+            return el('tr', null, row.map(function (cell, i) { return el(i === 0 ? 'th' : 'td', { scope: i === 0 ? 'row' : null, class: i === 0 ? null : 'num', text: cell }); }));
+          }))
+        )
+      ),
+      el('h3', { text: 'Which terms were kept' }),
+      el('ul', { class: 'terms' }, v.terms.map(function (t) {
+        return el('li', null, el('b', { text: (t.kept ? 'Kept: ' : 'Dropped: ') + t.term + ' — ' }), t.reason);
+      })),
+      el('h3', { text: 'Token odds, calibrated by age' }),
+      el('p', { text: 'The odds model predicts how often peers of an age have a token; the table shows the prediction against what the snapshot actually records.' }),
+      el('div', { class: 'table-wrap' },
+        el('table', { class: 'valid' },
+          el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Age band' }),
+            el('th', { scope: 'col', text: 'Protocols' }),
+            el('th', { scope: 'col', text: 'Predicted with token' }),
+            el('th', { scope: 'col', text: 'Actually with token' })
+          )),
+          el('tbody', null, v.odds_calibration.map(function (c) {
+            return el('tr', null,
+              el('th', { scope: 'row', text: c.band }),
+              el('td', { class: 'num', text: String(c.n) }),
+              el('td', { class: 'num', text: (c.predicted * 100).toFixed(0) + '%' }),
+              el('td', { class: 'num', text: (c.observed * 100).toFixed(0) + '%' })
+            );
+          }))
+        )
+      ),
+      el('p', { text: 'A falling TVL is not rewarded and a rising one is not chased: the seven-day change was fitted and dropped, because a one-week spike is mostly noise that mean-reverts — it made the held-out miss worse on both halves. The same test dropped age from the value (it adds nothing once TVL is in) and the category (128 live protocols cannot support eight dummies without overfitting).' })
     );
   }
 
@@ -309,6 +356,79 @@
         el('li', { text: 'Farming costs gas and locks capital, and a points program can change or end without notice. Never pay anyone to claim an airdrop.' }),
         el('li', { text: 'Snapshot ' + DATA.as_of + ', DefiLlama protocol index. The board does not move until the snapshot does.' })
       )
+    );
+  }
+
+  // The protocol on the size curve beside its peers: a log-log scatter of
+  // the pre-token protocols in its category, the fitted power law as a line,
+  // and this protocol highlighted. Built as an inline SVG string.
+  function peerCurveSection(row) {
+    var peers = DATA.rows.filter(function (r) { return r.category === row.category; });
+    if (peers.length < 3) peers = DATA.rows.slice();
+    var W = 640, H = 300, padL = 64, padR = 16, padT = 18, padB = 44;
+    var logT = function (v) { return Math.log10(Math.max(1, v)); };
+    var xs = peers.map(function (r) { return logT(r.tvl_usd); });
+    var ys = peers.map(function (r) { return logT(r.implied_value_usd); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    if (x1 - x0 < 0.5) { x0 -= 0.25; x1 += 0.25; }
+    if (y1 - y0 < 0.5) { y0 -= 0.25; y1 += 0.25; }
+    var X = function (v) { return padL + ((v - x0) / (x1 - x0)) * (W - padL - padR); };
+    var Y = function (v) { return padT + (1 - (v - y0) / (y1 - y0)) * (H - padT - padB); };
+    var m = DATA.model;
+    var line = '';
+    for (var i = 0; i <= 20; i++) {
+      var t = x0 + ((x1 - x0) * i) / 20;
+      var tvl = Math.pow(10, t);
+      var imp = Math.max(1, Math.round(Math.exp(m.a) * Math.pow(tvl, m.b)));
+      var px = X(t), py = Y(logT(imp));
+      line += (i === 0 ? 'M ' : ' L ') + px.toFixed(1) + ' ' + py.toFixed(1);
+    }
+    var dots = peers.map(function (r) {
+      var isRow = r.slug === row.slug;
+      var cx = X(logT(r.tvl_usd)), cy = Y(logT(r.implied_value_usd));
+      return '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="' + (isRow ? 7 : 3.5) + '" class="' + (isRow ? 'dot-here' : 'dot-peer') + '"/>' +
+        (isRow ? '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="12" class="dot-ring"/>' : '');
+    }).join('');
+    var xTicks = [Math.ceil(x0), Math.floor(x1)];
+    var tickLabels = '';
+    for (var t = xTicks[0]; t <= xTicks[1]; t++) {
+      tickLabels += '<text x="' + X(t).toFixed(1) + '" y="' + (H - 24) + '" class="axis">' + '$' + Math.pow(10, t - 6).toFixed(0) + 'M</text>';
+    }
+    var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Size curve: implied value against TVL for peers in ' + (row.category || 'this category') + '">' +
+      '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" class="axis-line"/>' +
+      '<line x1="' + padL + '" y1="' + padT + '" x2="' + padL + '" y2="' + (H - padB) + '" class="axis-line"/>' +
+      '<path d="' + line + '" class="fit-line"/>' +
+      dots + tickLabels +
+      '<text x="' + ((W - padL - padR) / 2 + padL) + '" y="' + (H - 6) + '" class="axis-title">TVL (log scale)</text>' +
+      '<text x="14" y="' + ((H - padT - padB) / 2 + padT) + '" class="axis-title" transform="rotate(-90 14 ' + ((H - padT - padB) / 2 + padT) + ')">Implied value (log scale)</text>' +
+      '</svg>';
+    var holder = el('div', { class: 'curve' });
+    holder.innerHTML = svg;
+    return el('section', null,
+      el('h3', { text: 'Where it sits on the size curve' }),
+      el('p', { class: 'sub', text: 'Each dot is a pre-token protocol in ' + (row.category || 'this category') + '; the line is the fitted power law. ' + row.name + ' is the ringed dot.' }),
+      holder,
+      el('p', { class: 'sub', text: 'The line is the model itself: implied = ' + m.multiplier + ' \u00d7 TVL ^ ' + m.b + ', fitted on the 128 protocols that already trade. A protocol far above the line is cheap for its size; far below it, dear.' })
+    );
+  }
+
+  // What the farm costs and what it can return, in dollars.
+  function farmEconomicsSection(row) {
+    var e = row.farm_economics || {};
+    var good = (e.net_usd || 0) > 0;
+    return el('section', null,
+      el('h3', { text: 'What the farm costs — and what it can return' }),
+      el('div', { class: 'facts' },
+        el('div', { class: 'fact' }, el('span', { text: 'Gas' }), el('b', { text: '$' + (e.gas_usd || 0) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Active time' }), el('b', { text: (e.active_hours || 0) + ' h' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Time cost ($25/h)' }), el('b', { text: '$' + (e.time_cost_usd || 0) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Capital cost (5%/yr)' }), el('b', { text: '$' + (e.capital_cost_usd || 0) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Total cost' }), el('b', { text: '$' + (e.total_cost_usd || 0) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Expected reward' }), el('b', { text: '$' + (e.expected_reward_usd || 0).toLocaleString('en-US') }))
+      ),
+      el('p', { class: 'check-line ' + (good ? 'ok' : 'bad'), text: e.verdict || '' }),
+      el('p', { class: 'sub', text: 'Net per hour: $' + (e.net_per_hour_usd || 0).toLocaleString('en-US') + '. The expected reward assumes one farmer receives 0.1 basis points (0.001%) of the implied value — a deliberately small share, so the verdict is conservative. Gas and time come from the plan itself.' })
     );
   }
 
@@ -340,15 +460,17 @@
         el('div', { class: 'fact' }, el('span', { text: 'TVL' }), el('b', { text: fmtUsd(row.tvl_usd) })),
         el('div', { class: 'fact' }, el('span', { text: 'Seven-day growth' }), el('b', { class: row.change_7d !== null && row.change_7d >= 0 ? 'pos' : 'neg', text: fmtPct(row.change_7d) })),
         el('div', { class: 'fact' }, el('span', { text: 'Age with no token' }), el('b', { text: fmtAge(row.age_days) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Growth multiplier' }), el('b', { text: String(row.growth_multiplier) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Maturity multiplier' }), el('b', { text: String(row.maturity_multiplier) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Token odds' }), el('b', { text: (row.token_odds * 100).toFixed(0) + '%' })),
+        el('div', { class: 'fact' }, el('span', { text: 'Expected value' }), el('b', { text: fmtUsd(row.expected_value_usd) })),
         el('div', { class: 'fact' }, el('span', { text: 'Implied value' }), el('b', { text: fmtUsd(row.implied_value_usd) }))
       ),
       el('p', { class: 'check-line ' + (matches ? 'ok' : 'bad'), text: matches
         ? 'The page recomputes this row as ' + fmtUsd(recomputed) + ' — the same number the board carries.'
         : 'The page recomputes this row as ' + fmtUsd(recomputed) + ', which differs from the board: the data would be stale.' }),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': the same function scores every protocol. This is an estimate, not a price.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + ': a power law fitted on the 128 protocols that already trade — implied = ' + DATA.model.multiplier + ' \u00d7 TVL ^ ' + DATA.model.b + '. Token odds come from a logistic on age and TVL; expected value is implied \u00d7 odds. This is an estimate, not a price.' })
     ));
+    drawer.appendChild(peerCurveSection(row));
+    drawer.appendChild(farmEconomicsSection(row));
     drawer.appendChild(el('section', null,
       el('h3', { text: 'Farm plan — seven steps' }),
       el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {

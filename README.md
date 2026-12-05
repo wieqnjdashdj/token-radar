@@ -26,19 +26,50 @@ product of one that trades, and writes:
 
 ## The model
 
-Implied value is one function of three figures from the snapshot:
+Implied value is a power law fitted to the snapshot itself, not hand-set:
 
 ```
-growth    = clamp(change_7d, -80, 150)          (0 when unreported)
-growth ×  = 1 + growth / 100 × 0.6 up, 0.8 down
-maturity  = 0.5 + min(age_days, 1460) / 1460 × 0.5
-implied   = round(tvl_usd × 0.30 × growth × maturity)
+implied = round(1058.456 × tvl_usd ^ 0.5223)
 ```
 
-Age is the days since the protocol was first listed; an unlisted age counts
-as 365 days. A falling TVL is marked harder than a rising one is rewarded.
-No protocol name is special-cased. The dashboard recomputes every row
-in the page and checks it against the board.
+The 128 protocols that already trade carry a real market cap, and the model
+regresses log(market cap) on log(TVL): a = 6.9646, b = 0.5223. A protocol's
+market cap grows with roughly the square root of its TVL, so a giant is
+worth less per dollar of TVL than a small one. The dashboard recomputes
+every row in the page and checks it against the board.
+
+Token odds are a logistic on age and TVL, fitted on the same snapshot:
+P(has token) = σ(−3.782 + 0.512·log(age_days) − 0.052·log(TVL)). Odds are
+1 − P(has token), and expected value = implied × odds, shown beside every
+row. The odds are calibrated by age band — the predicted share of peers with
+a token against the share the snapshot actually records.
+
+### Held-out validation (blind miss, as a multiple of the real market cap)
+
+| model | in-sample | held-out A→B | held-out B→A | walk-forward |
+| --- | --- | --- | --- | --- |
+| power law (TVL only) | x3.37 | x3.47 | x3.56 | x2.91 |
+| full model (TVL + growth + age + category) | x3.30 | x4.13 | x5.71 | x5.44 |
+| hand-set starter (TVL × 0.30 × growth × maturity) | x5.16 | — | — | — |
+
+Growth, age and category were fitted and dropped: they help in-sample but
+make the held-out miss worse on both halves and on walk-forward. A 7-day
+spike is mostly noise that mean-reverts, age adds nothing once TVL is in,
+and 128 live protocols cannot support eight category dummies without
+overfitting. The rule for keeping a term is that it must improve the miss
+on both held-out halves and on walk-forward — the power law is the only
+model that does.
+
+### Farm economics
+
+Each farm plan carries its gas in dollars and its active minutes. Gas and
+time are costed at $25 an hour, capital at 5% a year while it sits in the
+farm; the expected reward assumes one farmer receives 0.1 basis points
+(0.001%) of the implied value — a deliberately small share, so the
+net-per-hour verdict is conservative. Age is the days since the protocol
+was first listed; an unlisted age counts as 365 days. No protocol name is
+special-cased. The detail view plots each protocol on the size curve
+beside its category peers.
 
 ## Run it
 

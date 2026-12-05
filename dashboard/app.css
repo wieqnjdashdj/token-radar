@@ -141,6 +141,30 @@ th button:hover { color: var(--ink); }
 .check-line.ok { color: var(--green); }
 .check-line.bad { color: var(--red); }
 
+/* validation tables inside the model panel */
+.model h3 { margin: 18px 0 6px; font-size: 14px; }
+.model .table-wrap { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.model table.valid { font-size: 13px; }
+.model table.valid th, .model table.valid td { padding: 8px 10px; }
+.model table.valid thead th { position: static; }
+.model table.valid tbody tr { cursor: default; }
+.model table.valid tbody tr:hover { background: transparent; }
+.model table.valid tbody th { text-align: left; font-weight: 600; }
+.terms { margin: 6px 0; padding-left: 18px; color: var(--muted); }
+.terms li { margin: 5px 0; }
+.terms b { color: var(--ink); }
+
+/* peer size curve */
+.curve { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+.curve svg { display: block; width: 100%; height: auto; }
+.curve .fit-line { fill: none; stroke: var(--amber); stroke-width: 2; }
+.curve .dot-peer { fill: var(--blue); opacity: .55; }
+.curve .dot-here { fill: var(--amber); }
+.curve .dot-ring { fill: none; stroke: var(--amber); stroke-width: 2; }
+.curve .axis-line { stroke: var(--line); stroke-width: 1; }
+.curve .axis { fill: var(--faint); font-size: 11px; text-anchor: middle; }
+.curve .axis-title { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+
 @media (max-width: 860px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .spot-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
